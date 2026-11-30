@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
@@ -199,6 +200,14 @@ Commands:
   tun [status|on|off]   Manage the running core's TUN adapter
   Put --data, --home and --bin before the command.
 
+Network diagnosis and recovery:
+  doctor                Check the default route, controller, TUN, and local proxy.
+                        Compare HTTPS with and without an explicit proxy.
+  recover tun           Rebuild an enabled TUN after Wi-Fi reconnects.
+  recover core          Restart the managed core and restore its mode and TUN state.
+  recover proxy         Disable VPN X's system proxy if its local port is offline.
+  Use Administrator PowerShell for TUN recovery. Run doctor again to verify.
+
 Interactive keys:
   Tab focus   ↑↓ navigate   Enter select   ? help   q quit
   1–5 switch pages   Keyboard controls only
@@ -294,10 +303,17 @@ class _CliOptions {
         case 'proxy':
         case 'system-proxy':
         case 'tun':
+        case 'doctor':
+        case 'recover':
           final values = arguments.sublist(index + 1);
           final error = switch (arg) {
             'nodes' when values.length != 1 => 'Usage: nodes <group>',
             'use' when values.length != 2 => 'Usage: use <group> <number>',
+            'doctor' when values.isNotEmpty => 'Usage: doctor',
+            'recover'
+                when values.length != 1 ||
+                    !const ['tun', 'core', 'proxy'].contains(values.single) =>
+              'Usage: recover tun|core|proxy',
             'us' ||
             'sg'
                 when values.length != 1 ||
@@ -399,6 +415,15 @@ Future<int> _runProxyCommand(
   if (command == 'system-proxy') {
     return _runSystemProxy(info, arguments.firstOrNull ?? 'status');
   }
+  if (command == 'doctor') return _runDoctor(info);
+  if (command == 'recover' && arguments.single == 'proxy') {
+    final port = info?.mixedPort ?? info?.port;
+    if (port != null && await _localProxyListening(port)) {
+      stderr.writeln('The local proxy is still listening. Run vpn_x doctor.');
+      return 1;
+    }
+    return _runSystemProxy(info, 'off');
+  }
   final base = info?.apiBase;
   if (base == null) {
     stderr.writeln(
@@ -419,6 +444,9 @@ Future<int> _runProxyCommand(
     }
     if (command == 'tun') {
       return await _runTun(runtime, api, arguments.firstOrNull ?? 'status');
+    }
+    if (command == 'recover') {
+      return await _recoverNetwork(runtime, api, info!, arguments.single);
     }
     if (command == 'mode') {
       final target = arguments.isEmpty ? null : arguments.single.toLowerCase();
@@ -476,6 +504,9 @@ Future<int> _runProxyCommand(
   } on ApiException catch (error) {
     stderr.writeln('$error');
     return 1;
+  } on TimeoutException {
+    stderr.writeln('The network check did not finish in time.');
+    return 1;
   } finally {
     api.dispose();
   }
@@ -516,14 +547,7 @@ Future<int> _runSystemProxy(ProfileInfo? info, String action) async {
       stderr.writeln('The active configuration has no HTTP proxy port.');
       return 1;
     }
-    try {
-      final socket = await Socket.connect(
-        InternetAddress.loopbackIPv4,
-        port,
-        timeout: const Duration(seconds: 2),
-      );
-      socket.destroy();
-    } on SocketException {
+    if (!await _localProxyListening(port)) {
       stderr.writeln('The local proxy port is offline. Run vpn_x start first.');
       return 1;
     }
@@ -548,7 +572,182 @@ Future<int> _runSystemProxy(ProfileInfo? info, String action) async {
   return 0;
 }
 
+Future<bool> _localProxyListening(int port) async {
+  if (port < 1 || port > 65535) return false;
+  try {
+    final socket = await Socket.connect(InternetAddress.loopbackIPv4, port,
+        timeout: const Duration(seconds: 1));
+    socket.destroy();
+    return true;
+  } on SocketException {
+    return false;
+  }
+}
+
+final _networkProbeUrl = Uri.https('github.com', '/');
+
+Future<String> _probeHttps(int? proxyPort) async {
+  final client = HttpClient()
+    ..connectionTimeout = const Duration(seconds: 3)
+    ..findProxy =
+        (_) => proxyPort == null ? 'DIRECT' : 'PROXY 127.0.0.1:$proxyPort';
+  try {
+    final result = await client.headUrl(_networkProbeUrl).then((request) {
+      request.followRedirects = false;
+      return request.close();
+    }).timeout(const Duration(seconds: 6));
+    return 'HTTP ${result.statusCode}';
+  } on SocketException {
+    return 'Connection failed';
+  } on HttpException {
+    return 'HTTP request failed';
+  } on TlsException {
+    return 'TLS failed';
+  } on TimeoutException {
+    return 'Timed out';
+  } finally {
+    client.close(force: true);
+  }
+}
+
+Future<String> _windowsDefaultRoute() async {
+  try {
+    final result = await Process.run('powershell.exe', [
+      '-NoProfile',
+      '-NonInteractive',
+      '-Command',
+      r'$ErrorActionPreference = "Stop"; '
+          r'$nics = @(Get-NetAdapter -Physical | Where-Object Status -eq Up | Select-Object -ExpandProperty ifIndex); '
+          r'Get-NetRoute | Where-Object { $_.DestinationPrefix -in "0.0.0.0/0", "::/0" -and '
+          r'$_.InterfaceIndex -in $nics -and $_.NextHop -notin "0.0.0.0", "::" } | '
+          r'Select-Object -ExpandProperty InterfaceAlias -Unique',
+    ]).timeout(const Duration(seconds: 12));
+    if (result.exitCode != 0) return 'Unknown';
+    final routes = result.stdout.toString().trim().split(RegExp(r'\r?\n'));
+    return routes.first.isEmpty
+        ? 'None on an active physical adapter'
+        : routes.join(', ');
+  } on TimeoutException {
+    return 'Check timed out';
+  } on ProcessException {
+    return 'Unknown';
+  }
+}
+
+Future<int> _runDoctor(ProfileInfo? info) async {
+  final port = info?.mixedPort ?? info?.port;
+  final routeCheck = Platform.isWindows ? _windowsDefaultRoute() : null;
+  final systemPath = _probeHttps(null);
+  final listening = port != null && await _localProxyListening(port);
+  final proxyPath = listening ? _probeHttps(port) : null;
+  final base = info?.apiBase;
+  final api =
+      base == null ? null : MihomoApi(baseUrl: base, secret: info?.secret);
+  ApiConfig? config;
+  try {
+    config = await api?.configs();
+  } on ApiException {
+    // Keep the independent data-path checks even if the controller is down.
+  } finally {
+    api?.dispose();
+  }
+  stdout.writeln(
+      'Controller  ${config == null ? 'Offline or unavailable' : 'Online'}');
+  stdout.writeln('TUN         ${config?.tunEnabled ?? 'Unknown'}');
+  if (routeCheck != null) {
+    stdout.writeln('Physical default route  ${await routeCheck}');
+    if (config?.tunEnabled == true) {
+      try {
+        final adapter = config?.tunDevice?.toLowerCase();
+        final up = (await _windowsTunAdapters()).contains(adapter);
+        stdout.writeln('Windows TUN adapter  ${up ? 'Up' : 'Not active'}');
+      } on ApiException {
+        stdout.writeln('Windows TUN adapter  Unknown');
+      } on TimeoutException {
+        stdout.writeln('Windows TUN adapter  Check timed out');
+      }
+    }
+  }
+  final proxyState = await SystemProxy.currentState();
+  final ownsProxy = port != null &&
+      proxyState == SystemProxyState.enabled &&
+      await SystemProxy.pointsToLoopback(port);
+  stdout.writeln('System proxy  ${_systemProxyLabel(proxyState, ownsProxy)}');
+  stdout.writeln(
+      'Local proxy   ${port ?? 'Not configured'}${port == null ? '' : (listening ? ' listening' : ' offline')}');
+  if (proxyPath != null) {
+    stdout.writeln('HTTPS via local proxy    ${await proxyPath}');
+  }
+  stdout.writeln('HTTPS without app proxy  ${await systemPath}');
+  if (ownsProxy && !listening) {
+    stdout.writeln(
+        'System proxy points to an offline listener. Run vpn_x recover proxy.');
+  }
+  return 0;
+}
+
+Future<int> _recoverNetwork(
+    Runtime runtime, MihomoApi api, ProfileInfo info, String target) async {
+  final before = await api.configs();
+  final tun = before.tunEnabled;
+  if (tun == null) {
+    throw ApiException('Could not determine the current TUN setting.');
+  }
+  if (Platform.isWindows && tun && before.tunDevice != _windowsTunDevice) {
+    throw ApiException('The current TUN device is not managed by vpn_x.');
+  }
+  if (target == 'tun') {
+    if (!tun) throw ApiException('TUN is off. Run vpn_x tun on to enable it.');
+    if (Platform.isWindows) await _checkOtherWindowsTunAdapters();
+    await _runTun(runtime, api, 'off');
+    if (Platform.isWindows) {
+      for (var attempt = 0; attempt < 3; attempt++) {
+        if (!(await _windowsTunAdapters()).contains(_windowsTunDevice)) {
+          return _runTun(runtime, api, 'on');
+        }
+        await Future<void>.delayed(const Duration(milliseconds: 300));
+      }
+      throw ApiException(
+          'Windows has not released the TUN adapter. Retry when it is down.');
+    }
+    return _runTun(runtime, api, 'on');
+  }
+  if (runtime.core.detectPid(allowScan: false) == null) {
+    throw ApiException('The running core is not managed by vpn_x.');
+  }
+  if (Platform.isWindows && tun) await _checkOtherWindowsTunAdapters();
+  final code =
+      await _control(runtime, start: false, stop: false, restart: true);
+  if (code != 0) return code;
+  final port = info.mixedPort ?? info.port;
+  final deadline = Stopwatch()..start();
+  while (deadline.elapsed < const Duration(seconds: 10)) {
+    if (await api.ping() &&
+        (port == null || await _localProxyListening(port))) {
+      final current = await api.configs();
+      final mode = before.mode;
+      if (mode != null && current.mode != mode) await api.setMode(mode);
+      await _runTun(runtime, api, tun ? 'on' : 'off');
+      stdout.writeln(
+          'Controller ready. Run vpn_x doctor to verify connectivity.');
+      return 0;
+    }
+    await Future<void>.delayed(const Duration(milliseconds: 300));
+  }
+  throw ApiException(
+      'Mihomo restarted but its controller or proxy listener is not ready. Check vpn_x logs.');
+}
+
 const _windowsTunDevice = 'vpn_x';
+
+Future<void> _checkOtherWindowsTunAdapters() async {
+  final adapters = await _windowsTunAdapters();
+  adapters.remove(_windowsTunDevice);
+  if (adapters.isNotEmpty) {
+    throw ApiException(
+        'Another Mihomo TUN adapter is active (${adapters.join(', ')}). Turn it off in its client first.');
+  }
+}
 
 Future<Set<String>> _windowsTunAdapters() async {
   final result = await Process.run('powershell.exe', [
@@ -575,12 +774,7 @@ Future<int> _runTun(Runtime runtime, MihomoApi api, String action) async {
   final desired = action == 'on';
   final device = Platform.isWindows ? _windowsTunDevice : null;
   if (desired && device != null) {
-    final adapters = await _windowsTunAdapters();
-    final other = adapters.where((name) => name != device).toList();
-    if (other.isNotEmpty) {
-      throw ApiException(
-          'Another Mihomo TUN adapter is active (${other.join(', ')}). Turn it off in its client first.');
-    }
+    await _checkOtherWindowsTunAdapters();
   }
   final ApiConfig before;
   try {
@@ -602,6 +796,12 @@ Future<int> _runTun(Runtime runtime, MihomoApi api, String action) async {
     return 0;
   }
   if (enabled == desired) {
+    if (desired &&
+        device != null &&
+        !(await _windowsTunAdapters()).contains(device)) {
+      throw ApiException(
+          'TUN is enabled but Windows has no active $device adapter. Run vpn_x recover tun.');
+    }
     stdout.writeln(desired ? 'TUN is on.' : 'TUN is off.');
     return 0;
   }
@@ -844,16 +1044,21 @@ Future<int> _control(
           'Could not stop Mihomo. Use an Administrator terminal if it was started with elevated privileges.');
       return 1;
     }
-    if (stop && !restart && stopped) {
+    if (stop && !restart && (stopped || Platform.isWindows)) {
       final info = _readActiveInfo(runtime);
       final port = info?.mixedPort ?? info?.port;
       if (port != null &&
+          (stopped || !await _localProxyListening(port)) &&
           await SystemProxy.currentState() == SystemProxyState.enabled &&
           await SystemProxy.pointsToLoopback(port)) {
         final result = await SystemProxy.disable();
         if (!result.ok) {
           stderr.writeln(result.message);
           return 1;
+        }
+        if (!stopped) {
+          stdout.writeln('Cleared the system proxy for the stopped core.');
+          return 0;
         }
       }
     }

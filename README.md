@@ -10,6 +10,7 @@ vpn_x status --json                 # Core, node, delay, TUN, and system proxy s
 vpn_x start
 vpn_x stop
 vpn_x restart
+vpn_x doctor                       # Check the default route, local proxy, and HTTPS paths
 vpn_x nodes GLOBAL                  # Node numbers, last latency, and current selection (*)
 vpn_x use GLOBAL 3                  # Select node 3 in the group
 vpn_x us list                       # Measure and list selectable US nodes
@@ -53,6 +54,80 @@ The system proxy and TUN have independent controls. Release each one in the exis
 `vpn_x status` shows both controls. JSON reports `tun` as a boolean (or `null` when unknown), `tunDevice` when available, and `systemProxy` using the same ownership labels as `vpn_x system-proxy status`.
 
 To enable TUN, run `vpn_x start` in an Administrator terminal, then run `vpn_x tun on`. If the core is already running without elevation, use `vpn_x restart` in that Administrator terminal before retrying. TUN and routing-mode changes apply to the running core. Run `vpn_x tun on` again after restarting the core.
+
+### Recover network access
+
+Run `vpn_x doctor` to check the controller, local proxy listener, Windows physical default route, and two HTTPS requests to GitHub. The request without an application proxy still follows the OS routes, including TUN when active.
+
+- After Wi-Fi reconnects, if HTTPS via the local proxy works but TUN traffic fails, run `vpn_x recover tun` in an Administrator terminal. It rebuilds an enabled TUN once.
+- If the local proxy also fails after reconnecting, check `vpn_x logs 100`. Run `vpn_x recover core` to restart the managed core once and restore its previous routing mode and TUN setting. Use an Administrator terminal if TUN was enabled.
+- If Windows still points to the VPN X proxy after a reboot and the port is offline, run `vpn_x recover proxy`. This disables the stale system proxy only if it matches the active VPN X configuration. Run `vpn_x doctor` again after recovery.
+
+## Command reference
+
+Output of `vpn_x --help`.
+
+```text
+vpn_x 1.4 — Mihomo (Clash.Meta) terminal console
+
+Usage:
+  vpn_x [options]
+
+General options:
+  -h, --help            Show help
+  -V, --version         Show version
+      --data <dir>     Override the data directory (default: ~/.config/mihomo-tui)
+      --home <dir>     Override the Mihomo data directory (default: ~/.config/mihomo)
+      --bin <path>      Use this Mihomo executable
+      --editor <Commands>   Set the profile editor
+
+Non-interactive options:
+      --status          Show core state; exit 0 if running, 1 if stopped
+      --json            Output JSON with status
+      --list            List profiles
+      --info [Name]     Show the named profile or the active one
+      --start           Start the core
+      --stop            Stop the core
+      --restart         Restart the core
+      --selftest        Run the self-test
+      --update-core     Download a Mihomo core for this platform from GitHub
+      --mirror <id>     Select a download mirror for --update-core
+                        direct / ghproxy / gh-proxy / akams
+      --export [path]   Export profiles and settings to a ZIP in the home directory
+      --import-legacy <dir>
+                        Import legacy clash_tui data with data.json and config/
+
+Commands:
+  status [--json]       Show core, node, latency, TUN, and system proxy status
+  start | stop | restart
+                        Manage the core process
+  nodes <group>           List node numbers, last latency, and current selection
+  use <group> <number>    Select a node by its number in the group
+  us list | sg list     Test and number nodes for the current routing mode
+  us <number> | sg <number>
+                        Select from the latest list and discard its numbers
+  mode [rule|global|direct]
+                        Show or change the running mode
+  system-proxy [status|on|off]
+                        Manage the system proxy separately from TUN
+  proxy [status|on|off] Alias for system-proxy
+  logs [lines]          Print recent Mihomo logs once (default: 50 lines)
+  tun [status|on|off]   Manage the running core's TUN adapter
+  Put --data, --home and --bin before the command.
+
+Network diagnosis and recovery:
+  doctor                Check the default route, controller, TUN, and local proxy.
+                        Compare HTTPS with and without an explicit proxy.
+  recover tun           Rebuild an enabled TUN after Wi-Fi reconnects.
+  recover core          Restart the managed core and restore its mode and TUN state.
+  recover proxy         Disable VPN X's system proxy if its local port is offline.
+  Use Administrator PowerShell for TUN recovery. Run doctor again to verify.
+
+Interactive keys:
+  Tab focus   ↑↓ navigate   Enter select   ? help   q quit
+  1–5 switch pages   Keyboard controls only
+
+```
 
 ## Keyboard controls
 
