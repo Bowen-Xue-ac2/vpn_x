@@ -5,11 +5,13 @@ import 'dart:io';
 import 'package:mihomo_tui/src/model/profile_info.dart';
 import 'package:mihomo_tui/src/model/settings.dart';
 import 'package:mihomo_tui/src/service/core_updater.dart';
+import 'package:mihomo_tui/src/service/downloader.dart';
 import 'package:mihomo_tui/src/service/exporter.dart';
 import 'package:mihomo_tui/src/service/mihomo_api.dart';
 import 'package:mihomo_tui/src/service/paths.dart';
 import 'package:mihomo_tui/src/service/runtime.dart';
 import 'package:mihomo_tui/src/service/system_proxy.dart';
+import 'package:mihomo_tui/src/service/usage_source.dart';
 import 'package:mihomo_tui/src/term/terminal.dart';
 import 'package:mihomo_tui/src/util/format.dart';
 import 'package:mihomo_tui/src/util/proxy_chain.dart';
@@ -76,6 +78,10 @@ Future<void> main(List<String> arguments) async {
 
   if (options.status) {
     exitCode = await _printStatus(runtime, json: options.json);
+    return;
+  }
+  if (options.usage) {
+    exitCode = await _printUsage(runtime);
     return;
   }
   if (options.list) {
@@ -169,6 +175,7 @@ General options:
 Non-interactive options:
       --status          Show core state; exit 0 if running, 1 if stopped
       --json            Output JSON with status
+      --usage           Refresh and show subscription traffic usage
       --list            List profiles
       --info [Name]     Show the named profile or the active one
       --start           Start the core
@@ -184,6 +191,7 @@ Non-interactive options:
 
 Commands:
   status [--json]       Show core, node, latency, TUN, and system proxy status
+  usage                 Refresh and show provider-reported traffic usage
   start | stop | restart
                         Manage the core process
   nodes <group>           List node numbers, last latency, and current selection
@@ -220,6 +228,7 @@ class _CliOptions {
   bool version = false;
   bool status = false;
   bool json = false;
+  bool usage = false;
   bool list = false;
   bool selfTest = false;
   bool start = false;
@@ -256,6 +265,9 @@ class _CliOptions {
         case 'status':
         case '--status':
           options.status = true;
+        case 'usage':
+        case '--usage':
+          options.usage = true;
         case '--json':
           options.json = true;
         case '--list':
@@ -964,6 +976,127 @@ Future<int> _printStatus(Runtime runtime, {required bool json}) async {
     stdout.writeln('  Data directory  ${runtime.paths.configDir}');
   }
   return status.running ? 0 : 1;
+}
+
+UsageSource? _readClashVergeUsageSource() {
+  if (!Platform.isWindows) return null;
+  final appData = Platform.environment['APPDATA'];
+  if (appData == null || appData.isEmpty) return null;
+  final file = File(
+    '$appData${Platform.pathSeparator}io.github.clash-verge-rev.clash-verge-rev'
+    '${Platform.pathSeparator}profiles.yaml',
+  );
+  if (!file.existsSync()) return null;
+  try {
+    return parseClashVergeUsageSource(file.readAsStringSync());
+  } catch (_) {
+    return null;
+  }
+}
+
+UsageSource? _resolveUsageSource(Runtime runtime) {
+  final profile = runtime.repo.activeProfile;
+  if (profile == null) return null;
+  final active = usageSourceFromProfile(profile);
+  if (active.url != null) return active;
+
+  // VPN X profiles imported from Clash Verge are local snapshots and do not
+  // contain the remote subscription URL. Reuse Clash Verge's current remote
+  // source only for those snapshots, without copying its URL to VPN X.
+  if (profile.name.toLowerCase().contains('clash-verge')) {
+    final fallback = _readClashVergeUsageSource();
+    if (fallback != null) {
+      return UsageSource(
+        label: fallback.label,
+        url: fallback.url,
+        cached: active.cached ?? fallback.cached,
+        cachedAt: active.cached == null ? fallback.cachedAt : active.cachedAt,
+      );
+    }
+  }
+  return active;
+}
+
+String _formatUsageBytes(int bytes) {
+  if (bytes < 1024) return '$bytes B';
+  const units = ['KB', 'MB', 'GB', 'TB'];
+  var value = bytes / 1024;
+  var unit = 0;
+  while (value >= 1024 && unit < units.length - 1) {
+    value /= 1024;
+    unit++;
+  }
+  return '${value.toStringAsFixed(2)} ${units[unit]}';
+}
+
+Future<int> _printUsage(Runtime runtime) async {
+  final source = _resolveUsageSource(runtime);
+  if (source == null) {
+    stderr.writeln('No active profile has a subscription usage source.');
+    return 1;
+  }
+
+  SubscriptionInfo? info;
+  Object? refreshError;
+  var live = false;
+  final url = source.url;
+  if (url != null) {
+    try {
+      info = await Downloader(proxy: runtime.settings.downloadProxy)
+          .fetchUsage(url);
+      live = true;
+    } on DownloadException catch (error) {
+      refreshError = error;
+    } catch (_) {
+      refreshError = DownloadException('Unexpected network error.');
+    }
+  }
+  info ??= source.cached;
+  if (info == null) {
+    if (refreshError != null) {
+      stderr.writeln('Could not refresh usage: $refreshError');
+    } else {
+      stderr.writeln(
+        'No subscription URL or cached usage is available for ${source.label}.',
+      );
+    }
+    return 1;
+  }
+
+  stdout.writeln('$appName $appVersion — subscription usage');
+  stdout.writeln('  Subscription  ${source.label}');
+  stdout.writeln('  Source        ${live ? 'Live' : 'Cached'}');
+  stdout.writeln('  Upload        ${_formatUsageBytes(info.upload)}');
+  stdout.writeln('  Download      ${_formatUsageBytes(info.download)}');
+  final total = info.total;
+  final fraction = info.fraction;
+  final used = total != null && total > 0
+      ? '${_formatUsageBytes(info.used)} / ${_formatUsageBytes(total)}'
+      : _formatUsageBytes(info.used);
+  final percent =
+      fraction == null ? '' : ' (${(fraction * 100).toStringAsFixed(2)}%)';
+  stdout.writeln('  Used          $used$percent');
+  stdout.writeln(
+    '  Remaining     ${info.remaining == null ? '-' : _formatUsageBytes(info.remaining!)}',
+  );
+  stdout.writeln(
+    '  Expires       ${info.expireAt == null ? '-' : formatDateTime(info.expireAt!)}',
+  );
+  if (!live) {
+    if (source.cachedAt != null) {
+      stdout.writeln('  Updated       ${formatDateTime(source.cachedAt!)}');
+    }
+    if (refreshError != null) {
+      stderr.writeln(
+        'Live refresh failed; showing cached usage: $refreshError',
+      );
+    } else {
+      stderr.writeln(
+        'Showing cached usage because no subscription URL is available.',
+      );
+    }
+  }
+  return 0;
 }
 
 void _printList(Runtime runtime) {

@@ -115,6 +115,59 @@ class Downloader {
   String? _proxyDirective(Uri target) =>
       net.envProxyDirective(target, explicit: proxy);
 
+  /// Fetches the provider-reported quota without downloading the profile
+  /// body to disk. The request still uses GET because many subscription
+  /// endpoints do not implement HEAD reliably.
+  Future<SubscriptionInfo> fetchUsage(String url) async {
+    final uri = normalizeHttpUri(url);
+    if (uri == null) {
+      throw DownloadException('Invalid subscription URL.');
+    }
+    final client = HttpClient()
+      ..connectionTimeout = const Duration(seconds: 15)
+      ..userAgent = userAgent
+      ..idleTimeout = const Duration(seconds: 5);
+    final directive = _proxyDirective(uri);
+    if (directive != null) client.findProxy = (_) => directive;
+
+    try {
+      final HttpClientRequest request;
+      try {
+        request = await client.getUrl(uri).timeout(const Duration(seconds: 20));
+      } on FormatException catch (error) {
+        throw DownloadException(
+          'Could not resolve the subscription hostname. Check its encoding: ${error.message}',
+        );
+      } on ArgumentError catch (error) {
+        throw DownloadException(
+            'Could not resolve the subscription hostname: ${error.message}');
+      }
+      request.headers.set(HttpHeaders.acceptHeader, '*/*');
+      final response =
+          await request.close().timeout(const Duration(seconds: 30));
+      if (response.statusCode < 200 || response.statusCode >= 300) {
+        await response.listen(null).cancel();
+        throw DownloadException('Server returned HTTP ${response.statusCode}');
+      }
+      final info = SubscriptionInfo.parse(
+        response.headers.value('subscription-userinfo'),
+      );
+      await response.listen(null).cancel();
+      if (info == null) {
+        throw DownloadException('The subscription did not report usage data.');
+      }
+      return info;
+    } on SocketException catch (error) {
+      throw DownloadException('Network error: ${error.message}');
+    } on HandshakeException catch (error) {
+      throw DownloadException('TLS handshake failed: ${error.message}');
+    } on TimeoutException {
+      throw DownloadException('Connection timed out');
+    } finally {
+      client.close(force: true);
+    }
+  }
+
   /// Downloads [url] into [target], validating that the body is a mihomo
   /// configuration. Returns the bytes written plus provider traffic info.
   Future<DownloadResult> fetchToFile(

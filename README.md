@@ -7,6 +7,7 @@ My Windows terminal client for Mihomo, based on [wzk0/mihomo-tui](https://github
 ```powershell
 vpn_x                              # Open the X console and start the core if needed
 vpn_x status --json                 # Core, node, delay, TUN, and system proxy status
+vpn_x usage                         # Refresh and show subscription traffic usage
 vpn_x start
 vpn_x stop
 vpn_x restart
@@ -44,6 +45,8 @@ The screenshot uses sample node names and delays from a test controller.
 In Global mode, Overview shows the final selection reached through `GLOBAL`. In Direct mode, it shows `DIRECT`. In Rule mode, **MATCH fallback** shows the default route. Use Logs to see the rule and outbound chosen for an individual connection.
 
 `vpn_x status` uses the same route display and shows the node's last recorded delay. In JSON, `delayMs` is `null` when the delay is unavailable and `0` for a recorded timeout.
+
+`vpn_x usage` queries the active profile's subscription and shows upload, download, used and remaining traffic, percentage used, and expiry. A local Clash Verge snapshot has no subscription URL, so VPN X reads Clash Verge's current remote profile without copying the URL. If a live refresh fails, VPN X shows the last cached report and marks it as cached.
 
 ### Windows system proxy and TUN
 
@@ -84,6 +87,7 @@ General options:
 Non-interactive options:
       --status          Show core state; exit 0 if running, 1 if stopped
       --json            Output JSON with status
+      --usage           Refresh and show subscription traffic usage
       --list            List profiles
       --info [Name]     Show the named profile or the active one
       --start           Start the core
@@ -99,6 +103,7 @@ Non-interactive options:
 
 Commands:
   status [--json]       Show core, node, latency, TUN, and system proxy status
+  usage                 Refresh and show provider-reported traffic usage
   start | stop | restart
                         Manage the core process
   nodes <group>           List node numbers, last latency, and current selection
