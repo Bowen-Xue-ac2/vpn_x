@@ -148,6 +148,17 @@ The proxy page highlights the full cursor row in the focused column. An asterisk
 | `t` / `T` | Test one node or the entire group |
 | `q` | Close the interface and keep the core running |
 
+## Moving an existing checkout
+
+The repository moved from `Bowen-Xue-ac2/vpn_x` to `Bowen-Xue-ac2/x_vpn`. In an existing clone of this fork, update only the fork remote.
+
+```powershell
+git remote set-url origin https://github.com/Bowen-Xue-ac2/x_vpn.git
+git remote -v
+```
+
+Keep `upstream` pointing to [wzk0/mihomo-tui](https://github.com/wzk0/mihomo-tui) if you use it. Moving the source directory leaves an installed core running. If a launcher references a binary in the old checkout, update that path and preserve the existing `--data`, `--home` and `--bin` values.
+
 ## Build on Windows x64
 
 Use Dart SDK 3.13.7 and provide the Mihomo executable and your profile separately.
