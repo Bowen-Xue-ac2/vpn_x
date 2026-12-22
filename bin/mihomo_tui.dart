@@ -431,7 +431,7 @@ Future<int> _runProxyCommand(
   if (command == 'recover' && arguments.single == 'proxy') {
     final port = info?.mixedPort ?? info?.port;
     if (port != null && await _localProxyListening(port)) {
-      stderr.writeln('The local proxy is still listening. Run vpn_x doctor.');
+      stderr.writeln('The local proxy is still listening. Run x_vpn doctor.');
       return 1;
     }
     return _runSystemProxy(info, 'off');
@@ -560,7 +560,7 @@ Future<int> _runSystemProxy(ProfileInfo? info, String action) async {
       return 1;
     }
     if (!await _localProxyListening(port)) {
-      stderr.writeln('The local proxy port is offline. Run vpn_x start first.');
+      stderr.writeln('The local proxy port is offline. Run x_vpn start first.');
       return 1;
     }
   }
@@ -693,7 +693,7 @@ Future<int> _runDoctor(ProfileInfo? info) async {
   stdout.writeln('HTTPS without app proxy  ${await systemPath}');
   if (ownsProxy && !listening) {
     stdout.writeln(
-        'System proxy points to an offline listener. Run vpn_x recover proxy.');
+        'System proxy points to an offline listener. Run x_vpn recover proxy.');
   }
   return 0;
 }
@@ -706,10 +706,10 @@ Future<int> _recoverNetwork(
     throw ApiException('Could not determine the current TUN setting.');
   }
   if (Platform.isWindows && tun && before.tunDevice != _windowsTunDevice) {
-    throw ApiException('The current TUN device is not managed by vpn_x.');
+    throw ApiException('The current TUN device is not managed by x_vpn.');
   }
   if (target == 'tun') {
-    if (!tun) throw ApiException('TUN is off. Run vpn_x tun on to enable it.');
+    if (!tun) throw ApiException('TUN is off. Run x_vpn tun on to enable it.');
     if (Platform.isWindows) await _checkOtherWindowsTunAdapters();
     await _runTun(runtime, api, 'off');
     if (Platform.isWindows) {
@@ -725,7 +725,7 @@ Future<int> _recoverNetwork(
     return _runTun(runtime, api, 'on');
   }
   if (runtime.core.detectPid(allowScan: false) == null) {
-    throw ApiException('The running core is not managed by vpn_x.');
+    throw ApiException('The running core is not managed by x_vpn.');
   }
   if (Platform.isWindows && tun) await _checkOtherWindowsTunAdapters();
   final code =
@@ -741,13 +741,13 @@ Future<int> _recoverNetwork(
       if (mode != null && current.mode != mode) await api.setMode(mode);
       await _runTun(runtime, api, tun ? 'on' : 'off');
       stdout.writeln(
-          'Controller ready. Run vpn_x doctor to verify connectivity.');
+          'Controller ready. Run x_vpn doctor to verify connectivity.');
       return 0;
     }
     await Future<void>.delayed(const Duration(milliseconds: 300));
   }
   throw ApiException(
-      'Mihomo restarted but its controller or proxy listener is not ready. Check vpn_x logs.');
+      'Mihomo restarted but its controller or proxy listener is not ready. Check x_vpn logs.');
 }
 
 const _windowsTunDevice = 'vpn_x';
@@ -794,7 +794,7 @@ Future<int> _runTun(Runtime runtime, MihomoApi api, String action) async {
   } on ApiException catch (error) {
     if (runtime.core.detectPid() == null && error.statusCode == null) {
       throw ApiException(desired && device != null
-          ? 'Mihomo is stopped. Run vpn_x start in an Administrator terminal first.'
+          ? 'Mihomo is stopped. Run x_vpn start in an Administrator terminal first.'
           : 'Mihomo is stopped.');
     }
     rethrow;
@@ -812,7 +812,7 @@ Future<int> _runTun(Runtime runtime, MihomoApi api, String action) async {
         device != null &&
         !(await _windowsTunAdapters()).contains(device)) {
       throw ApiException(
-          'TUN is enabled but Windows has no active $device adapter. Run vpn_x recover tun.');
+          'TUN is enabled but Windows has no active $device adapter. Run x_vpn recover tun.');
     }
     stdout.writeln(desired ? 'TUN is on.' : 'TUN is off.');
     return 0;
@@ -824,7 +824,7 @@ Future<int> _runTun(Runtime runtime, MihomoApi api, String action) async {
   if (current.tunEnabled != desired) {
     if (logOffset != null && _tunAccessDenied(log, logOffset)) {
       throw ApiException(
-          'Windows denied the running Mihomo process access to TUN. Run vpn_x restart in this Administrator terminal, then retry vpn_x tun on.');
+          'Windows denied the running Mihomo process access to TUN. Run x_vpn restart in this Administrator terminal, then retry x_vpn tun on.');
     }
     throw ApiException(
         'Could not apply TUN. Check the Mihomo log for details.');

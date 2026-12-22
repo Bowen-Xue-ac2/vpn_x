@@ -32,7 +32,7 @@ Future<void> runRegionalSelection({
         saved = await _readRound(round);
         if (saved?['region'] != region) {
           throw ApiException(
-              'Run vpn_x $region list for a fresh numbered list.');
+              'Run x_vpn $region list for a fresh numbered list.');
         }
         final choices = saved?['nodes'];
         if (choices is! List || number > choices.length) {
@@ -56,11 +56,11 @@ Future<void> runRegionalSelection({
       if (saved != null && saved['scope'] != scope) {
         await round.truncate(0);
         throw ApiException(
-            'The mode or profile changed. Run vpn_x $region list again.');
+            'The mode or profile changed. Run x_vpn $region list again.');
       }
       if (target == null) {
         throw ApiException(mode == 'direct'
-            ? 'Choose vpn_x mode global or vpn_x mode rule before listing nodes.'
+            ? 'Choose x_vpn mode global or x_vpn mode rule before listing nodes.'
             : 'The active mode has no selectable proxy group.');
       }
 
@@ -98,7 +98,7 @@ Future<void> runRegionalSelection({
           stdout
               .writeln('$current ${index + 1}  ${latency.padRight(11)}  $name');
         }
-        stdout.writeln('Choose once with vpn_x $region <number>.');
+        stdout.writeln('Choose once with x_vpn $region <number>.');
       } else {
         final choice = (saved!['nodes'] as List)[number - 1];
         // Retire every number before applying a valid selection.
@@ -106,7 +106,7 @@ Future<void> runRegionalSelection({
         await round.flush();
         if (choice is! String || !group.all.contains(choice)) {
           throw ApiException(
-              'That node is unavailable. Run vpn_x $region list again.');
+              'That node is unavailable. Run x_vpn $region list again.');
         }
         if (group.now != choice) await api.select(target, choice);
         if ((await api.proxies()).nodes[target]?.now != choice) {
