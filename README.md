@@ -6,6 +6,8 @@ My Windows terminal client for Mihomo, based on [wzk0/mihomo-tui](https://github
 
 ## Daily commands
 
+The local X_WORK β launcher can show a Todoist panel in the network view at 72 columns or wider. `x_work vpn` uses the existing data and core mappings. The standalone launcher and command-line operations keep their previous entry points. The panel reads formatted task information from `x_todo.exe` and has no access to the API token.
+
 ```powershell
 x_vpn                              # Open the X console and start the core if needed
 x_vpn status --json                 # Core, node, delay, TUN, and system proxy status

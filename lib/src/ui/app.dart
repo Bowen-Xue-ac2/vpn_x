@@ -29,6 +29,7 @@ import 'app_context.dart';
 import 'overlay.dart';
 import 'painter.dart';
 import 'theme.dart';
+import 'todo_panel.dart';
 import 'views/dashboard_view.dart';
 import 'views/logs_view.dart';
 import 'views/profiles_view.dart';
@@ -85,6 +86,7 @@ class App implements AppContext {
 
   late Screen _screen;
   final ScreenRenderer _renderer = ScreenRenderer();
+  final TodoPanel _tasks = TodoPanel.fromHub();
   bool _dirty = true;
   bool _exiting = false;
   bool _editing = false;
@@ -109,6 +111,7 @@ class App implements AppContext {
   ];
   int _viewIndex = 0;
   bool _sidebarFocused = false;
+  String _navigation = '';
 
   final List<Overlay> _overlays = [];
 
@@ -210,6 +213,7 @@ class App implements AppContext {
     _screen = Screen(terminal.size.columns, terminal.size.rows);
     _renderer
       ..trueColor = terminal.supportsTrueColor
+      ..noColor = (Platform.environment['NO_COLOR'] ?? '').isNotEmpty
       ..refreshColorMode();
     try {
       terminal.start();
@@ -218,6 +222,7 @@ class App implements AppContext {
       _watchSignals();
       await _detectTerminalBackground();
       _rebuildTheme();
+      _refreshTasks();
       _render();
       unawaited(_refreshServices());
       _frameTimer =
@@ -229,6 +234,7 @@ class App implements AppContext {
     } finally {
       _frameTimer?.cancel();
       _tickTimer?.cancel();
+      _tasks.dispose();
       await _eventSubscription?.cancel();
       for (final subscription in _signalSubscriptions) {
         await subscription.cancel();
@@ -334,9 +340,10 @@ class App implements AppContext {
     _dirty = false;
     _overlays.removeWhere((overlay) => overlay.isDismissed);
     final p = Painter(_screen, theme);
-    final width = _screen.width;
+    final rail = _tasks.width(_screen.width);
+    final width = _screen.width - rail;
     final height = _screen.height;
-    _screen.fillRect(0, 0, width, height, Style(bg: theme.background));
+    _screen.fillRect(0, 0, _screen.width, height, Style(bg: theme.background));
     if (width < 40 || height < 10) {
       p.text(1, 1, 'Terminal too small (minimum 40x10)', Style(fg: theme.red));
       terminal.write(_renderer.render(_screen));
@@ -361,6 +368,7 @@ class App implements AppContext {
       _drawContent(p, contentRect);
     }
     _drawBottomBar(p, width, height);
+    if (rail > 0) _tasks.draw(p, Rect(width, 0, rail, height));
 
     final modal = _overlays.lastOrNull;
     if (modal != null) {
@@ -507,11 +515,17 @@ class App implements AppContext {
 
   void _drawBottomBar(Painter p, int width, int height) {
     final y = height - 1;
+    if (_navigation.isNotEmpty) {
+      p.fill(Rect(0, y, width, 1), Style(bg: theme.header));
+      p.text(1, y, truncate('› $_navigation▏   Enter · cd .. · cd home · Esc', width - 2),
+          Style(fg: theme.accent, bg: theme.header));
+      return;
+    }
     final help = width < 56
         ? '? Help  q Quit'
         : _sidebarFocused
             ? 'Tab Content  ? Help  q Quit'
-            : 'Esc Navigation  ? Help  q Quit';
+            : 'cd ..  cd home  ? Help  q Quit';
     final helpX = width - textWidth(help) - 1;
     p.fill(Rect(0, y, width, 1), Style(bg: theme.header));
     var x = 1;
@@ -575,6 +589,39 @@ class App implements AppContext {
     _overlays.removeWhere((overlay) => overlay.isDismissed);
     if (_overlays.isNotEmpty) {
       _overlays.last.handleKey(event);
+      _dirty = true;
+      return;
+    }
+    if (_navigation.isNotEmpty) {
+      _dirty = true;
+      if (event.kind == KeyKind.escape || event.isCtrl('c')) {
+        _navigation = '';
+      } else if (event.kind == KeyKind.backspace) {
+        _navigation = _navigation.substring(0, _navigation.length - 1);
+      } else if (event.kind == KeyKind.enter) {
+        final line = _navigation.replaceFirst(RegExp(r'^:'), '').trim().toLowerCase()
+            .replaceAll(RegExp(r'\s+'), ' ');
+        _navigation = '';
+        if (line == 'c') {
+          views[_viewIndex].onKey(this, const KeyEvent(KeyKind.char, char: 'c'));
+        } else if (line == 'cd home' || line == 'cd ..' || line == 'cd') {
+          if (line != 'cd home' && _viewIndex != 0) {
+            _viewIndex = 0;
+            _sidebarFocused = false;
+            _syncView();
+          } else {
+            exitCode = 75;
+            quit();
+          }
+        }
+      } else if (event.kind == KeyKind.char && event.char != null &&
+          !event.ctrl && !event.alt && _navigation.length < 30) {
+        _navigation += event.char!;
+      }
+      return;
+    }
+    if (event.isChar(':') || event.isChar('c')) {
+      _navigation = event.char!;
       _dirty = true;
       return;
     }
@@ -1242,9 +1289,16 @@ class App implements AppContext {
     ]);
   }
 
+  void _refreshTasks() {
+    if (_tasks.width(_screen.width) > 0) {
+      unawaited(_tasks.refresh(() => _dirty = true));
+    }
+  }
+
   Future<void> _onTick() async {
     if (_exiting) return;
     _syncTerminalSize();
+    _refreshTasks();
     _tickView();
     await _refreshServices(periodic: true);
   }

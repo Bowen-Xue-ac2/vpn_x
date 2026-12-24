@@ -135,6 +135,18 @@ class ScreenRenderer {
   final List<Style> _styles = [Style.plain];
   final List<String> _sgrCache = [''];
   bool trueColor = true;
+  bool noColor = false;
+
+  String _sequence(Style style) {
+    if (!noColor) return style.sgr(trueColor: trueColor);
+    return Style(
+      bold: style.bold,
+      dim: style.dim,
+      italic: style.italic,
+      underline: style.underline,
+      reverse: style.reverse,
+    ).sgr(trueColor: false);
+  }
 
   ScreenRenderer() {
     _styleIds[Style.plain] = 0;
@@ -148,7 +160,7 @@ class ScreenRenderer {
     final id = _styles.length;
     _styles.add(style);
     _styleIds[style] = id;
-    _sgrCache.add(style.sgr(trueColor: trueColor));
+    _sgrCache.add(_sequence(style));
     return id;
   }
 
@@ -156,7 +168,7 @@ class ScreenRenderer {
   void refreshColorMode() {
     _sgrCache
       ..clear()
-      ..addAll(_styles.map((s) => s.sgr(trueColor: trueColor)));
+      ..addAll(_styles.map(_sequence));
   }
 
   String render(Screen screen) {
