@@ -368,7 +368,11 @@ class App implements AppContext {
       _drawContent(p, contentRect);
     }
     _drawBottomBar(p, width, height);
-    if (rail > 0) _tasks.draw(p, Rect(width, 0, rail, height));
+    if (_tasks.expanded) {
+      _tasks.draw(p, Rect(0, 0, _screen.width, height));
+    } else if (rail > 0) {
+      _tasks.draw(p, Rect(width, 0, rail, height));
+    }
 
     final modal = _overlays.lastOrNull;
     if (modal != null) {
@@ -570,6 +574,12 @@ class App implements AppContext {
       case KeyEvent():
         _handleKey(event);
       case MouseEvent():
+        final rail = _tasks.width(_screen.width);
+        if (_overlays.isEmpty && rail > 0 && event.x >= _screen.width - rail &&
+            event.kind == MouseKind.press && event.button == MouseButton.left &&
+            _tasks.click(event.y, _screen.height)) {
+          _dirty = true;
+        }
         break;
       case ColorReportEvent(
           red: final red,
@@ -589,6 +599,10 @@ class App implements AppContext {
     _overlays.removeWhere((overlay) => overlay.isDismissed);
     if (_overlays.isNotEmpty) {
       _overlays.last.handleKey(event);
+      _dirty = true;
+      return;
+    }
+    if (_tasks.handleKey(event)) {
       _dirty = true;
       return;
     }

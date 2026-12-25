@@ -1,5 +1,6 @@
 import 'dart:convert';
 
+import 'package:mihomo_tui/src/term/keys.dart';
 import 'package:mihomo_tui/src/term/screen.dart';
 import 'package:mihomo_tui/src/ui/painter.dart';
 import 'package:mihomo_tui/src/ui/theme.dart';
@@ -7,6 +8,26 @@ import 'package:mihomo_tui/src/ui/todo_panel.dart';
 import 'package:test/test.dart';
 
 void main() {
+  test('open details on the visible snapshot and return', () {
+    final panel = TodoPanel('sample');
+    panel.readSnapshot(jsonEncode({
+      'count': 2,
+      'rows': [
+        {'title': 'one', 'detail': 'first detail'},
+        {'title': 'two', 'detail': 'second detail'}
+      ]
+    }));
+    expect(panel.handleKey(const KeyEvent(KeyKind.f8)), isTrue);
+    panel.handleKey(const KeyEvent(KeyKind.right));
+    panel.readSnapshot('{"count":0,"rows":[]}');
+    final s = Screen(80, 20);
+    panel.draw(Painter(s, Theme.dark), const Rect(0, 0, 80, 20));
+    expect(String.fromCharCodes(s.cells.map((c) => c.rune)),
+        contains('second detail'));
+    panel.handleKey(const KeyEvent(KeyKind.escape));
+    expect(panel.expanded, isFalse);
+    expect(panel.click(6, 22), isTrue);
+  });
   test('no-color keeps the panel text and suppresses RGB and indexed colors',
       () {
     final s = Screen(96, 18);
